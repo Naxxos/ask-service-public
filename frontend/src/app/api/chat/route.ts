@@ -18,11 +18,12 @@ export async function POST(req: NextRequest) {
     value: query.trim(),
   });
 
-  // 2. Retrieve top 5 chunks
+  // 2. Retrieve top 10 chunks above confidence threshold
   const supabase = createServerSupabaseClient();
   const { data: chunks, error } = await supabase.rpc('match_chunks', {
     query_embedding: embedding,
     match_count: 10,
+    match_threshold: 0.7,
   });
   if (error) throw new Error(error.message);
 
@@ -38,13 +39,16 @@ export async function POST(req: NextRequest) {
     similarity: number;
   }[]).map((c, i) => ({ index: i + 1, ...c }));
 
-  const systemPrompt = `Tu es un assistant expert des services publics français.
+  const systemPrompt = sources.length > 0
+    ? `Tu es un assistant expert des services publics français.
 Réponds à la question de l'utilisateur en te basant UNIQUEMENT sur les sources fournies.
 Cite tes sources dans ta réponse en utilisant les numéros entre crochets : [1], [2], etc.
-Si les sources ne permettent pas de répondre à la question, dis-le clairement.
 
 Sources :
-${sources.map((s) => `[${s.index}]${s.title ? ` ${s.title}` : ''}\n${s.chunk_text}`).join('\n\n')}`;
+${sources.map((s) => `[${s.index}]${s.title ? ` ${s.title}` : ''}\n${s.chunk_text}`).join('\n\n')}`
+    : `Tu es un assistant expert des services publics français.
+Aucune source pertinente n'a été trouvée pour cette question dans la base de données.
+Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répondre à sa question.`;
 
   // 4. Stream the answer — sources sent as message annotation before the text stream
   return createDataStreamResponse({
