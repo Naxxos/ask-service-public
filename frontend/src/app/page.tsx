@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useChat } from 'ai/react';
 import { usePostHog } from 'posthog-js/react';
 import { createClient } from '@/lib/supabase-client';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 type Source = {
   index: number;
@@ -18,24 +20,11 @@ type Source = {
   similarity: number;
 };
 
-function renderWithCitations(text: string, sources: Source[]) {
-  const parts = text.split(/(\[\d+\])/g);
-  return parts.map((part, i) => {
-    const match = part.match(/^\[(\d+)\]$/);
-    if (!match) return part;
-    const source = sources.find((s) => s.index === Number(match[1]));
-    if (!source?.url) return part;
-    return (
-      <a
-        key={i}
-        href={source.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: '#0063CB', fontWeight: 600, textDecoration: 'none' }}
-      >
-        {part}
-      </a>
-    );
+function preprocessCitations(text: string, sources: Source[]): string {
+  return text.replace(/\[(\d+)\]/g, (match, num) => {
+    const source = sources.find((s) => s.index === Number(num));
+    if (!source?.url) return match;
+    return `[${match}](${source.url})`;
   });
 }
 
@@ -146,10 +135,12 @@ export default function Home() {
               padding: 20,
               fontSize: 15,
               lineHeight: 1.7,
-              whiteSpace: 'pre-wrap',
             }}
+            className="markdown-body"
           >
-            {renderWithCitations(lastAssistantMessage.content as string, sources)}
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              {preprocessCitations(lastAssistantMessage.content as string, sources)}
+            </ReactMarkdown>
           </div>
 
           {sources.length > 0 && (
