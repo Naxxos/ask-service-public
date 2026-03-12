@@ -2,6 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createDataStreamResponse, embed, streamText } from 'ai';
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase-server';
+import { langfuse } from '@/lib/langfuse';
 
 const albert = createOpenAI({
   baseURL: process.env.ALBERT_API_BASE_URL,
@@ -11,6 +12,11 @@ const albert = createOpenAI({
 export async function POST(req: NextRequest) {
   const { messages } = await req.json();
   const query = messages[messages.length - 1].content as string;
+
+  const trace = langfuse.trace({
+    name: 'chat',
+    input: { query },
+  });
 
   // 1. Embed the query
   const { embedding } = await embed({
@@ -39,6 +45,8 @@ export async function POST(req: NextRequest) {
     similarity: number;
   }[]).map((c, i) => ({ index: i + 1, ...c }));
 
+  trace.update({ metadata: { sourceCount: sources.length } });
+
   const systemPrompt = sources.length > 0
     ? `Tu es un assistant expert des services publics français.
 Réponds à la question de l'utilisateur en te basant UNIQUEMENT sur les sources fournies.
@@ -50,6 +58,12 @@ ${sources.map((s) => `[${s.index}]${s.title ? ` ${s.title}` : ''}\n${s.chunk_tex
 Aucune source pertinente n'a été trouvée pour cette question dans la base de données.
 Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répondre à sa question.`;
 
+  const generation = trace.generation({
+    name: 'answer',
+    model: process.env.ALBERT_CHAT_MODEL,
+    input: [{ role: 'system', content: systemPrompt }, ...messages],
+  });
+
   // 4. Stream the answer — sources sent as message annotation before the text stream
   return createDataStreamResponse({
     execute: async (dataStream) => {
@@ -59,6 +73,14 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
         model: albert(process.env.ALBERT_CHAT_MODEL!),
         system: systemPrompt,
         messages,
+        onFinish: async ({ text, usage }) => {
+          generation.end({
+            output: text,
+            usage: { input: usage.promptTokens, output: usage.completionTokens },
+          });
+          trace.update({ output: text });
+          await langfuse.flushAsync();
+        },
       });
 
       result.mergeIntoDataStream(dataStream);
