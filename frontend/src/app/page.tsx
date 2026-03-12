@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useChat } from 'ai/react';
+import { useChat, type Message } from 'ai/react';
 import { usePostHog } from 'posthog-js/react';
 import { createClient } from '@/lib/supabase-client';
 import ReactMarkdown from 'react-markdown';
@@ -20,6 +20,13 @@ type Source = {
   similarity: number;
 };
 
+type Conversation = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
 function preprocessCitations(text: string, sources: Source[]): string {
   return text.replace(/\[(\d+)\]/g, (match, num) => {
     const source = sources.find((s) => s.index === Number(num));
@@ -28,14 +35,46 @@ function preprocessCitations(text: string, sources: Source[]): string {
   });
 }
 
+function getSourcesForMessage(msg: Message): Source[] {
+  const annotations = msg.annotations as Record<string, unknown>[] | undefined;
+  return annotations?.flatMap((a) => (a.sources as Source[]) ?? []) ?? [];
+}
+
+function getConversationIdFromMessage(msg: Message): string | undefined {
+  const annotations = msg.annotations as Record<string, unknown>[] | undefined;
+  const match = annotations?.find((a) => 'conversationId' in a);
+  return match?.conversationId as string | undefined;
+}
+
 export default function Home() {
   const router = useRouter();
   const posthog = usePostHog();
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const { messages, input, handleInputChange, handleSubmit, isLoading } = useChat({
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const { messages, input, handleInputChange, handleSubmit, isLoading, setMessages } = useChat({
     api: '/api/chat',
+    body: { conversationId: activeConversationId },
+    onFinish: (message) => {
+      const convId = getConversationIdFromMessage(message);
+      if (convId && convId !== activeConversationId) {
+        setActiveConversationId(convId);
+        loadConversations();
+      } else {
+        loadConversations();
+      }
+    },
   });
 
+  // Auto-scroll to bottom on new messages
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // Load user session
   useEffect(() => {
     const supabase = createClient();
     supabase.auth.getUser().then(({ data: { user } }) => {
@@ -46,148 +85,358 @@ export default function Home() {
     });
   }, [posthog]);
 
+  // Load conversations list
+  const loadConversations = useCallback(async () => {
+    const res = await fetch('/api/conversations');
+    if (res.ok) {
+      setConversations(await res.json());
+    }
+  }, []);
+
+  useEffect(() => {
+    loadConversations();
+  }, [loadConversations]);
+
+  // Load messages when selecting a conversation
+  async function selectConversation(id: string) {
+    if (id === activeConversationId) return;
+    setActiveConversationId(id);
+    const res = await fetch(`/api/conversations/${id}`);
+    if (res.ok) {
+      const data = await res.json();
+      const restored: Message[] = data.messages.map(
+        (m: { id: string; role: string; content: string; sources: Source[] | null }) => ({
+          id: m.id,
+          role: m.role as 'user' | 'assistant',
+          content: m.content,
+          ...(m.sources ? { annotations: [{ sources: m.sources }] } : {}),
+        }),
+      );
+      setMessages(restored);
+    }
+  }
+
+  function newConversation() {
+    setActiveConversationId(null);
+    setMessages([]);
+  }
+
+  async function deleteConversation(id: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    await fetch(`/api/conversations/${id}`, { method: 'DELETE' });
+    if (activeConversationId === id) {
+      newConversation();
+    }
+    loadConversations();
+  }
+
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push('/login');
   }
 
-  const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
-  const lastAssistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
-  const sources: Source[] =
-    (lastAssistantMessage?.annotations as { sources: Source[] }[] | undefined)
-      ?.flatMap((a) => a.sources ?? []) ?? [];
-
   return (
-    <main style={{ maxWidth: 800, margin: '60px auto', padding: '0 16px', fontFamily: 'sans-serif' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, margin: 0 }}>Ask Service Public</h1>
-        {userEmail && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: 13, color: '#555' }}>{userEmail}</span>
-            <button
-              onClick={handleLogout}
+    <div style={{ display: 'flex', height: '100vh', fontFamily: 'sans-serif' }}>
+      {/* Sidebar */}
+      <aside
+        style={{
+          width: sidebarOpen ? 280 : 0,
+          overflow: 'hidden',
+          borderRight: sidebarOpen ? '1px solid #e0e0e0' : 'none',
+          background: '#f8f9fa',
+          display: 'flex',
+          flexDirection: 'column',
+          transition: 'width 0.2s ease',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ padding: 16, borderBottom: '1px solid #e0e0e0' }}>
+          <button
+            onClick={newConversation}
+            style={{
+              width: '100%',
+              padding: '10px 14px',
+              fontSize: 14,
+              background: '#0063CB',
+              color: '#fff',
+              border: 'none',
+              borderRadius: 6,
+              cursor: 'pointer',
+            }}
+          >
+            + Nouvelle conversation
+          </button>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
+          {conversations.map((conv) => (
+            <div
+              key={conv.id}
+              onClick={() => selectConversation(conv.id)}
               style={{
-                fontSize: 13,
-                padding: '6px 12px',
-                border: '1px solid #ccc',
+                padding: '10px 12px',
                 borderRadius: 6,
-                background: '#fff',
                 cursor: 'pointer',
+                background: activeConversationId === conv.id ? '#dbe8ff' : 'transparent',
+                marginBottom: 2,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
               }}
             >
-              Déconnexion
-            </button>
-          </div>
-        )}
-      </div>
-
-      <form
-        onSubmit={(e) => {
-          posthog.capture('question_asked', { question: input });
-          handleSubmit(e, { body: { posthogDistinctId: posthog.get_distinct_id() } });
-        }}
-        style={{ display: 'flex', gap: 8, marginBottom: 40 }}
-      >
-        <input
-          value={input}
-          onChange={handleInputChange}
-          placeholder="Posez votre question..."
-          disabled={isLoading}
-          style={{
-            flex: 1,
-            padding: '10px 14px',
-            fontSize: 16,
-            border: '1px solid #ccc',
-            borderRadius: 6,
-          }}
-        />
-        <button
-          type="submit"
-          disabled={isLoading || !input.trim()}
-          style={{
-            padding: '10px 20px',
-            fontSize: 16,
-            background: '#0063CB',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 6,
-            cursor: 'pointer',
-          }}
-        >
-          {isLoading ? '...' : 'Envoyer'}
-        </button>
-      </form>
-
-      {lastUserMessage && (
-        <p style={{ fontSize: 14, color: '#555', marginBottom: 16 }}>
-          <strong>Question :</strong> {lastUserMessage.content as string}
-        </p>
-      )}
-
-      {lastAssistantMessage && (
-        <div style={{ marginBottom: 40 }}>
-          <div
-            style={{
-              background: '#f5f8ff',
-              border: '1px solid #cce0ff',
-              borderRadius: 8,
-              padding: 20,
-              fontSize: 15,
-              lineHeight: 1.7,
-            }}
-            className="markdown-body"
-          >
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {preprocessCitations(lastAssistantMessage.content as string, sources)}
-            </ReactMarkdown>
-          </div>
-
-          {sources.length > 0 && (
-            <div style={{ marginTop: 24 }}>
-              <h2 style={{ fontSize: 16, marginBottom: 12, color: '#333' }}>Sources</h2>
-              {sources.map((s) => (
-                <div
-                  key={s.chunk_id}
-                  style={{
-                    border: '1px solid #e0e0e0',
-                    borderRadius: 8,
-                    padding: 16,
-                    marginBottom: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <strong style={{ fontSize: 14 }}>
-                      [{s.index}] {s.title ?? s.doc_id}
-                    </strong>
-                    <span style={{ fontSize: 12, color: '#888' }}>
-                      {(s.similarity * 100).toFixed(1)}%
-                    </span>
-                  </div>
-                  {s.url && (
-                    <a
-                      href={s.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ fontSize: 12, color: '#0063CB', display: 'block', marginBottom: 8 }}
-                    >
-                      {s.url}
-                    </a>
-                  )}
-                  {(s.audience || s.theme) && (
-                    <p style={{ fontSize: 11, color: '#aaa', marginBottom: 6 }}>
-                      {[s.audience, s.theme].filter(Boolean).join(' · ')}
-                    </p>
-                  )}
-                  <p style={{ fontSize: 13, lineHeight: 1.6, margin: 0, color: '#444', whiteSpace: 'pre-wrap' }}>
-                    {s.chunk_text}
-                  </p>
-                </div>
-              ))}
+              <span
+                style={{
+                  fontSize: 13,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  flex: 1,
+                  color: '#333',
+                }}
+              >
+                {conv.title}
+              </span>
+              <button
+                onClick={(e) => deleteConversation(conv.id, e)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: '#999',
+                  fontSize: 16,
+                  padding: '0 4px',
+                  flexShrink: 0,
+                }}
+                title="Supprimer"
+              >
+                ×
+              </button>
             </div>
+          ))}
+          {conversations.length === 0 && (
+            <p style={{ fontSize: 13, color: '#999', textAlign: 'center', marginTop: 24 }}>
+              Aucune conversation
+            </p>
           )}
         </div>
-      )}
-    </main>
+      </aside>
+
+      {/* Main content */}
+      <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Header */}
+        <header
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '12px 20px',
+            borderBottom: '1px solid #e0e0e0',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              style={{
+                background: 'none',
+                border: '1px solid #ccc',
+                borderRadius: 6,
+                padding: '6px 10px',
+                cursor: 'pointer',
+                fontSize: 14,
+              }}
+            >
+              ☰
+            </button>
+            <h1 style={{ fontSize: 20, margin: 0 }}>Ask Service Public</h1>
+          </div>
+          {userEmail && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: 13, color: '#555' }}>{userEmail}</span>
+              <button
+                onClick={handleLogout}
+                style={{
+                  fontSize: 13,
+                  padding: '6px 12px',
+                  border: '1px solid #ccc',
+                  borderRadius: 6,
+                  background: '#fff',
+                  cursor: 'pointer',
+                }}
+              >
+                Déconnexion
+              </button>
+            </div>
+          )}
+        </header>
+
+        {/* Messages area */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '24px 20px' }}>
+          <div style={{ maxWidth: 800, margin: '0 auto' }}>
+            {messages.length === 0 && (
+              <div style={{ textAlign: 'center', marginTop: 80, color: '#999' }}>
+                <p style={{ fontSize: 18, marginBottom: 8 }}>Posez votre question sur le service public</p>
+                <p style={{ fontSize: 14 }}>Les réponses sont basées sur les fiches service-public.fr</p>
+              </div>
+            )}
+
+            {messages.map((msg) => {
+              const msgSources = msg.role === 'assistant' ? getSourcesForMessage(msg) : [];
+              return (
+                <div key={msg.id} style={{ marginBottom: 24 }}>
+                  {msg.role === 'user' ? (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <div
+                        style={{
+                          background: '#0063CB',
+                          color: '#fff',
+                          padding: '10px 16px',
+                          borderRadius: '16px 16px 4px 16px',
+                          maxWidth: '70%',
+                          fontSize: 15,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        {msg.content}
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <div
+                        style={{
+                          background: '#f5f8ff',
+                          border: '1px solid #cce0ff',
+                          borderRadius: '16px 16px 16px 4px',
+                          padding: 20,
+                          fontSize: 15,
+                          lineHeight: 1.7,
+                          maxWidth: '85%',
+                        }}
+                        className="markdown-body"
+                      >
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {preprocessCitations(msg.content, msgSources)}
+                        </ReactMarkdown>
+                      </div>
+                      {msgSources.length > 0 && (
+                        <details style={{ marginTop: 8, maxWidth: '85%' }}>
+                          <summary style={{ fontSize: 13, color: '#666', cursor: 'pointer' }}>
+                            {msgSources.length} source{msgSources.length > 1 ? 's' : ''}
+                          </summary>
+                          <div style={{ marginTop: 8 }}>
+                            {msgSources.map((s) => (
+                              <div
+                                key={s.chunk_id}
+                                style={{
+                                  border: '1px solid #e0e0e0',
+                                  borderRadius: 8,
+                                  padding: 12,
+                                  marginBottom: 8,
+                                  fontSize: 13,
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                                  <strong>
+                                    [{s.index}] {s.title ?? s.doc_id}
+                                  </strong>
+                                  <span style={{ color: '#888', fontSize: 12 }}>
+                                    {(s.similarity * 100).toFixed(1)}%
+                                  </span>
+                                </div>
+                                {s.url && (
+                                  <a
+                                    href={s.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ fontSize: 12, color: '#0063CB', display: 'block', marginBottom: 4 }}
+                                  >
+                                    {s.url}
+                                  </a>
+                                )}
+                                {(s.audience || s.theme) && (
+                                  <p style={{ fontSize: 11, color: '#aaa', margin: '0 0 4px' }}>
+                                    {[s.audience, s.theme].filter(Boolean).join(' · ')}
+                                  </p>
+                                )}
+                                <p
+                                  style={{
+                                    fontSize: 12,
+                                    lineHeight: 1.5,
+                                    margin: 0,
+                                    color: '#555',
+                                    whiteSpace: 'pre-wrap',
+                                  }}
+                                >
+                                  {s.chunk_text.length > 300 ? s.chunk_text.slice(0, 300) + '…' : s.chunk_text}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {isLoading && messages[messages.length - 1]?.role === 'user' && (
+              <div style={{ display: 'flex', gap: 6, padding: '12px 0' }}>
+                <span className="typing-dot" style={{ animationDelay: '0s' }} />
+                <span className="typing-dot" style={{ animationDelay: '0.2s' }} />
+                <span className="typing-dot" style={{ animationDelay: '0.4s' }} />
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+
+        {/* Input area */}
+        <div style={{ borderTop: '1px solid #e0e0e0', padding: '16px 20px', flexShrink: 0 }}>
+          <form
+            onSubmit={(e) => {
+              posthog.capture('question_asked', {
+                question: input,
+                conversationId: activeConversationId,
+              });
+              handleSubmit(e);
+            }}
+            style={{ display: 'flex', gap: 8, maxWidth: 800, margin: '0 auto' }}
+          >
+            <input
+              value={input}
+              onChange={handleInputChange}
+              placeholder="Posez votre question..."
+              disabled={isLoading}
+              style={{
+                flex: 1,
+                padding: '12px 16px',
+                fontSize: 15,
+                border: '1px solid #ccc',
+                borderRadius: 8,
+                outline: 'none',
+              }}
+            />
+            <button
+              type="submit"
+              disabled={isLoading || !input.trim()}
+              style={{
+                padding: '12px 24px',
+                fontSize: 15,
+                background: '#0063CB',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 8,
+                cursor: 'pointer',
+                opacity: isLoading || !input.trim() ? 0.6 : 1,
+              }}
+            >
+              Envoyer
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
   );
 }

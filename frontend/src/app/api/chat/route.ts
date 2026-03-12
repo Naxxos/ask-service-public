@@ -1,7 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { createServerClient } from '@supabase/ssr';
 import { createDataStreamResponse, embed, streamText } from 'ai';
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { createServerSupabaseClient } from '@/lib/supabase-server';
 import { langfuse } from '@/lib/langfuse';
 
@@ -11,26 +11,36 @@ const albert = createOpenAI({
 });
 
 export async function POST(req: NextRequest) {
-  // Validate session
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return req.cookies.getAll();
-        },
-        setAll() {},
-      },
-    },
-  );
-  const { data: { user } } = await supabaseAuth.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthenticatedUser(req);
+  if ('error' in auth) return auth.error;
+  const user = auth.user;
+
+  const { messages, posthogDistinctId, conversationId } = await req.json();
+  const query = messages[messages.length - 1].content as string;
+
+  const supabase = createServerSupabaseClient();
+
+  // Resolve or create conversation
+  let convId: string = conversationId;
+  if (!convId) {
+    const title = query.length > 80 ? query.slice(0, 80) + '…' : query;
+    const { data: conv, error: convErr } = await supabase
+      .from('conversations')
+      .insert({ user_id: user.id, title })
+      .select('id')
+      .single();
+    if (convErr || !conv) {
+      return NextResponse.json({ error: 'Failed to create conversation' }, { status: 500 });
+    }
+    convId = conv.id;
   }
 
-  const { messages, posthogDistinctId } = await req.json();
-  const query = messages[messages.length - 1].content as string;
+  // Persist the user message
+  await supabase.from('messages').insert({
+    conversation_id: convId,
+    role: 'user',
+    content: query,
+  });
 
   const trace = langfuse.trace({
     name: 'chat',
@@ -38,6 +48,7 @@ export async function POST(req: NextRequest) {
     userId: user.id,
     metadata: {
       email: user.email,
+      conversationId: convId,
       ...(posthogDistinctId ? { posthogDistinctId } : {}),
     },
   });
@@ -49,7 +60,6 @@ export async function POST(req: NextRequest) {
   });
 
   // 2. Retrieve top 10 chunks above confidence threshold
-  const supabase = createServerSupabaseClient();
   const { data: chunks, error } = await supabase.rpc('match_chunks', {
     query_embedding: embedding,
     match_count: 10,
@@ -73,8 +83,9 @@ export async function POST(req: NextRequest) {
 
   const systemPrompt = sources.length > 0
     ? `Tu es un assistant expert des services publics français.
-Réponds à la question de l'utilisateur en te basant UNIQUEMENT sur les sources fournies.
-Cite tes sources dans ta réponse en utilisant les numéros entre crochets : [1], [2], etc.
+Réponds en markdown à la question de l'utilisateur en te basant UNIQUEMENT sur les sources fournies.
+Cite tes sources dans ta réponse en utilisant les numéros entre crochets ([1], [2], etc.). Tu peux aussi utiliser 
+citation sur les bouts de phrases importants en utilisant des liens hypertextes vers les sources.
 
 Sources :
 ${sources.map((s) => `[${s.index}]${s.title ? ` ${s.title}` : ''}\n${s.chunk_text}`).join('\n\n')}`
@@ -91,6 +102,8 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
   // 4. Stream the answer — sources sent as message annotation before the text stream
   return createDataStreamResponse({
     execute: async (dataStream) => {
+      // Send conversationId as annotation so the frontend can track it
+      dataStream.writeMessageAnnotation({ conversationId: convId });
       dataStream.writeMessageAnnotation({ sources });
 
       const result = streamText({
@@ -98,6 +111,14 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
         system: systemPrompt,
         messages,
         onFinish: async ({ text, usage }) => {
+          // Persist assistant message
+          await supabase.from('messages').insert({
+            conversation_id: convId,
+            role: 'assistant',
+            content: text,
+            sources: sources.length > 0 ? sources : null,
+          });
+
           generation.end({
             output: text,
             usage: { input: usage.promptTokens, output: usage.completionTokens },
