@@ -14,6 +14,27 @@ type Source = {
   similarity: number;
 };
 
+function renderWithCitations(text: string, sources: Source[]) {
+  const parts = text.split(/(\[\d+\])/g);
+  return parts.map((part, i) => {
+    const match = part.match(/^\[(\d+)\]$/);
+    if (!match) return part;
+    const source = sources.find((s) => s.index === Number(match[1]));
+    if (!source?.url) return part;
+    return (
+      <a
+        key={i}
+        href={source.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: '#0063CB', fontWeight: 600, textDecoration: 'none' }}
+      >
+        {part}
+      </a>
+    );
+  });
+}
+
 export default function Home() {
   const { messages, input, handleInputChange, handleSubmit, isLoading } = useChat({
     api: '/api/chat',
@@ -79,7 +100,7 @@ export default function Home() {
               whiteSpace: 'pre-wrap',
             }}
           >
-            {lastAssistantMessage.content as string}
+            {renderWithCitations(lastAssistantMessage.content as string, sources)}
           </div>
 
           {sources.length > 0 && (
