@@ -26,3 +26,4 @@ out/
 CLAUDE.md
 .claude
 .tempfrontend/tsconfig.tsbuildinfo
+frontend/tsconfig.tsbuildinfo

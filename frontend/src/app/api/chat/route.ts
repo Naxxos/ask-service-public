@@ -29,14 +29,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { messages } = await req.json();
+  const { messages, posthogDistinctId } = await req.json();
   const query = messages[messages.length - 1].content as string;
 
   const trace = langfuse.trace({
     name: 'chat',
     input: { query },
     userId: user.id,
-    metadata: { email: user.email },
+    metadata: {
+      email: user.email,
+      ...(posthogDistinctId ? { posthogDistinctId } : {}),
+    },
   });
 
   // 1. Embed the query

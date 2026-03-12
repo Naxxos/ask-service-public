@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useChat } from 'ai/react';
+import { usePostHog } from 'posthog-js/react';
 import { createClient } from '@/lib/supabase-client';
 
 type Source = {
@@ -40,6 +41,7 @@ function renderWithCitations(text: string, sources: Source[]) {
 
 export default function Home() {
   const router = useRouter();
+  const posthog = usePostHog();
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const { messages, input, handleInputChange, handleSubmit, isLoading } = useChat({
     api: '/api/chat',
@@ -48,9 +50,12 @@ export default function Home() {
   useEffect(() => {
     const supabase = createClient();
     supabase.auth.getUser().then(({ data: { user } }) => {
-      setUserEmail(user?.email ?? null);
+      if (user) {
+        setUserEmail(user.email ?? null);
+        posthog.identify(user.id, { email: user.email });
+      }
     });
-  }, []);
+  }, [posthog]);
 
   async function handleLogout() {
     const supabase = createClient();
@@ -88,7 +93,13 @@ export default function Home() {
         )}
       </div>
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, marginBottom: 40 }}>
+      <form
+        onSubmit={(e) => {
+          posthog.capture('question_asked', { question: input });
+          handleSubmit(e, { body: { posthogDistinctId: posthog.get_distinct_id() } });
+        }}
+        style={{ display: 'flex', gap: 8, marginBottom: 40 }}
+      >
         <input
           value={input}
           onChange={handleInputChange}
