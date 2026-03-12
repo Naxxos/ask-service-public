@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useChat } from 'ai/react';
 
-type Chunk = {
+type Source = {
+  index: number;
   chunk_id: string;
   doc_id: string;
   chunk_text: string;
@@ -14,46 +15,26 @@ type Chunk = {
 };
 
 export default function Home() {
-  const [query, setQuery] = useState('');
-  const [chunks, setChunks] = useState<Chunk[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { messages, input, handleInputChange, handleSubmit, isLoading } = useChat({
+    api: '/api/chat',
+  });
 
-  async function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (!query.trim()) return;
-
-    setLoading(true);
-    setError(null);
-    setChunks([]);
-
-    try {
-      const res = await fetch('/api/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Erreur serveur');
-      setChunks(data.chunks);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
-    } finally {
-      setLoading(false);
-    }
-  }
+  const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
+  const lastAssistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
+  const sources: Source[] =
+    (lastAssistantMessage?.annotations as { sources: Source[] }[] | undefined)
+      ?.flatMap((a) => a.sources ?? []) ?? [];
 
   return (
-    <main style={{ maxWidth: 720, margin: '60px auto', padding: '0 16px', fontFamily: 'sans-serif' }}>
-      <h1 style={{ fontSize: 24, marginBottom: 24 }}>Ask Service Public — test retrieval</h1>
+    <main style={{ maxWidth: 800, margin: '60px auto', padding: '0 16px', fontFamily: 'sans-serif' }}>
+      <h1 style={{ fontSize: 24, marginBottom: 24 }}>Ask Service Public</h1>
 
-      <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8, marginBottom: 32 }}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, marginBottom: 40 }}>
         <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          value={input}
+          onChange={handleInputChange}
           placeholder="Posez votre question..."
-          disabled={loading}
+          disabled={isLoading}
           style={{
             flex: 1,
             padding: '10px 14px',
@@ -64,7 +45,7 @@ export default function Home() {
         />
         <button
           type="submit"
-          disabled={loading || !query.trim()}
+          disabled={isLoading || !input.trim()}
           style={{
             padding: '10px 20px',
             fontSize: 16,
@@ -75,50 +56,77 @@ export default function Home() {
             cursor: 'pointer',
           }}
         >
-          {loading ? '...' : 'Rechercher'}
+          {isLoading ? '...' : 'Envoyer'}
         </button>
       </form>
 
-      {error && (
-        <p style={{ color: 'red', marginBottom: 16 }}>{error}</p>
+      {lastUserMessage && (
+        <p style={{ fontSize: 14, color: '#555', marginBottom: 16 }}>
+          <strong>Question :</strong> {lastUserMessage.content as string}
+        </p>
       )}
 
-      {chunks.map((chunk, i) => (
-        <div
-          key={chunk.chunk_id}
-          style={{
-            border: '1px solid #e0e0e0',
-            borderRadius: 8,
-            padding: 16,
-            marginBottom: 16,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            <strong style={{ fontSize: 15 }}>#{i + 1} — {chunk.title ?? chunk.doc_id}</strong>
-            <span style={{ fontSize: 13, color: '#666' }}>
-              similarité : {(chunk.similarity * 100).toFixed(1)}%
-            </span>
+      {lastAssistantMessage && (
+        <div style={{ marginBottom: 40 }}>
+          <div
+            style={{
+              background: '#f5f8ff',
+              border: '1px solid #cce0ff',
+              borderRadius: 8,
+              padding: 20,
+              fontSize: 15,
+              lineHeight: 1.7,
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            {lastAssistantMessage.content as string}
           </div>
-          {chunk.url && (
-            <a
-              href={chunk.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ fontSize: 13, color: '#0063CB', display: 'block', marginBottom: 8 }}
-            >
-              {chunk.url}
-            </a>
+
+          {sources.length > 0 && (
+            <div style={{ marginTop: 24 }}>
+              <h2 style={{ fontSize: 16, marginBottom: 12, color: '#333' }}>Sources</h2>
+              {sources.map((s) => (
+                <div
+                  key={s.chunk_id}
+                  style={{
+                    border: '1px solid #e0e0e0',
+                    borderRadius: 8,
+                    padding: 16,
+                    marginBottom: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <strong style={{ fontSize: 14 }}>
+                      [{s.index}] {s.title ?? s.doc_id}
+                    </strong>
+                    <span style={{ fontSize: 12, color: '#888' }}>
+                      {(s.similarity * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  {s.url && (
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ fontSize: 12, color: '#0063CB', display: 'block', marginBottom: 8 }}
+                    >
+                      {s.url}
+                    </a>
+                  )}
+                  {(s.audience || s.theme) && (
+                    <p style={{ fontSize: 11, color: '#aaa', marginBottom: 6 }}>
+                      {[s.audience, s.theme].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+                  <p style={{ fontSize: 13, lineHeight: 1.6, margin: 0, color: '#444', whiteSpace: 'pre-wrap' }}>
+                    {s.chunk_text}
+                  </p>
+                </div>
+              ))}
+            </div>
           )}
-          {(chunk.audience || chunk.theme) && (
-            <p style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
-              {[chunk.audience, chunk.theme].filter(Boolean).join(' · ')}
-            </p>
-          )}
-          <p style={{ fontSize: 14, lineHeight: 1.6, margin: 0, whiteSpace: 'pre-wrap' }}>
-            {chunk.chunk_text}
-          </p>
         </div>
-      ))}
+      )}
     </main>
   );
 }
