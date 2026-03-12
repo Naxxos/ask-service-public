@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
   const supabase = createServerSupabaseClient();
   const { data: chunks, error } = await supabase.rpc('match_chunks', {
     query_embedding: embedding,
-    match_count: 5,
+    match_count: 10,
   });
   if (error) throw new Error(error.message);
 
