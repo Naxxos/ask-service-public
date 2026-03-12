@@ -1,6 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useChat } from 'ai/react';
+import { createClient } from '@/lib/supabase-client';
 
 type Source = {
   index: number;
@@ -36,9 +39,24 @@ function renderWithCitations(text: string, sources: Source[]) {
 }
 
 export default function Home() {
+  const router = useRouter();
+  const [userEmail, setUserEmail] = useState<string | null>(null);
   const { messages, input, handleInputChange, handleSubmit, isLoading } = useChat({
     api: '/api/chat',
   });
+
+  useEffect(() => {
+    const supabase = createClient();
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      setUserEmail(user?.email ?? null);
+    });
+  }, []);
+
+  async function handleLogout() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push('/login');
+  }
 
   const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
   const lastAssistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
@@ -48,7 +66,27 @@ export default function Home() {
 
   return (
     <main style={{ maxWidth: 800, margin: '60px auto', padding: '0 16px', fontFamily: 'sans-serif' }}>
-      <h1 style={{ fontSize: 24, marginBottom: 24 }}>Ask Service Public</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+        <h1 style={{ fontSize: 24, margin: 0 }}>Ask Service Public</h1>
+        {userEmail && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: 13, color: '#555' }}>{userEmail}</span>
+            <button
+              onClick={handleLogout}
+              style={{
+                fontSize: 13,
+                padding: '6px 12px',
+                border: '1px solid #ccc',
+                borderRadius: 6,
+                background: '#fff',
+                cursor: 'pointer',
+              }}
+            >
+              Déconnexion
+            </button>
+          </div>
+        )}
+      </div>
 
       <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, marginBottom: 40 }}>
         <input

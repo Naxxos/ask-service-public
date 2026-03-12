@@ -1,6 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
+import { createServerClient } from '@supabase/ssr';
 import { createDataStreamResponse, embed, streamText } from 'ai';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase-server';
 import { langfuse } from '@/lib/langfuse';
 
@@ -10,12 +11,32 @@ const albert = createOpenAI({
 });
 
 export async function POST(req: NextRequest) {
+  // Validate session
+  const supabaseAuth = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return req.cookies.getAll();
+        },
+        setAll() {},
+      },
+    },
+  );
+  const { data: { user } } = await supabaseAuth.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   const { messages } = await req.json();
   const query = messages[messages.length - 1].content as string;
 
   const trace = langfuse.trace({
     name: 'chat',
     input: { query },
+    userId: user.id,
+    metadata: { email: user.email },
   });
 
   // 1. Embed the query
