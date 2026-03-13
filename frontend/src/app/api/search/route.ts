@@ -1,6 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import { embed } from 'ai';
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { createServerSupabaseClient } from '@/lib/supabase-server';
 
 const albert = createOpenAI({
@@ -9,6 +10,9 @@ const albert = createOpenAI({
 });
 
 export async function POST(req: NextRequest) {
+  const auth = await getAuthenticatedUser(req);
+  if ('error' in auth) return auth.error;
+
   const { query } = await req.json();
 
   if (!query || typeof query !== 'string' || query.trim() === '') {
