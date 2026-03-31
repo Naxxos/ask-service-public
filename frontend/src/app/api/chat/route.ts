@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
   const { data: chunks, error } = await supabase.rpc('match_chunks', {
     query_embedding: embedding,
     match_count: 10,
-    match_threshold: 0.7,
+    match_threshold: 0.55,
   });
   if (error) throw new Error(error.message);
 
