@@ -118,6 +118,7 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
             content: text,
             sources: sources.length > 0 ? sources : null,
             langfuse_trace_id: trace.id,
+            langfuse_generation_id: generation.id,
           }).select('id').single();
 
           if (savedMsg) {
