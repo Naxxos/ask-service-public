@@ -20,7 +20,17 @@ export async function POST(req: NextRequest) {
 
   const supabase = createServerSupabaseClient();
 
-  // Resolve or create conversation
+  const trace = langfuse.trace({
+    name: 'chat',
+    input: { query },
+    userId: user.id,
+    metadata: {
+      email: user.email,
+      ...(posthogDistinctId ? { posthogDistinctId } : {}),
+    },
+  });
+
+  const convSetupSpan = trace.span({ name: 'conversation-setup' });
   let convId: string = conversationId;
   if (!convId) {
     const title = query.length > 80 ? query.slice(0, 80) + '…' : query;
@@ -30,41 +40,40 @@ export async function POST(req: NextRequest) {
       .select('id')
       .single();
     if (convErr || !conv) {
+      convSetupSpan.end({ level: 'ERROR' });
       return NextResponse.json({ error: 'Failed to create conversation' }, { status: 500 });
     }
     convId = conv.id;
   }
-
-  // Persist the user message
   await supabase.from('messages').insert({
     conversation_id: convId,
     role: 'user',
     content: query,
   });
+  convSetupSpan.end();
 
-  const trace = langfuse.trace({
-    name: 'chat',
-    input: { query },
-    userId: user.id,
-    metadata: {
-      email: user.email,
-      conversationId: convId,
-      ...(posthogDistinctId ? { posthogDistinctId } : {}),
-    },
-  });
+  trace.update({ metadata: { conversationId: convId } });
+
+  // RAG pipeline
+  const ragSpan = trace.span({ name: 'rag-pipeline' });
 
   // 1. Embed the query
+  const embedSpan = ragSpan.span({ name: 'embed' });
   const { embedding } = await embed({
     model: albert.embedding(process.env.ALBERT_EMBEDDINGS_MODEL!),
     value: query.trim(),
   });
+  embedSpan.end();
 
   // 2. Retrieve top 10 chunks above confidence threshold
+  const retrieveSpan = ragSpan.span({ name: 'retrieve' });
   const { data: chunks, error } = await supabase.rpc('match_chunks', {
     query_embedding: embedding,
     match_count: 10,
     match_threshold: 0.55,
   });
+  retrieveSpan.end({ output: { chunks_returned: chunks?.length ?? 0 } });
+  ragSpan.end();
   if (error) throw new Error(error.message);
 
   // 3. Build numbered sources for the prompt and annotations
@@ -114,6 +123,7 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
         onChunk: () => { if (!firstTokenTime) firstTokenTime = new Date(); },
         onFinish: async ({ text, usage }) => {
           // Persist assistant message
+          const persistSpan = trace.span({ name: 'message-persist' });
           const { data: savedMsg } = await supabase.from('messages').insert({
             conversation_id: convId,
             role: 'assistant',
@@ -122,6 +132,7 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
             langfuse_trace_id: trace.id,
             langfuse_generation_id: generation.id,
           }).select('id').single();
+          persistSpan.end();
 
           if (savedMsg) {
             dataStream.writeMessageAnnotation({ messageId: savedMsg.id });
