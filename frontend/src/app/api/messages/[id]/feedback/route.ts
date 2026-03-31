@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { createServerSupabaseClient } from '@/lib/supabase-server';
-import { langfuse } from '@/lib/langfuse';
+import { LangfuseClient } from '@/lib/langfuse';
+
+const langfuse = new LangfuseClient();
 
 const VALID_SCORE_NAMES = ['user-feedback', 'relevance'] as const;
 type ScoreName = (typeof VALID_SCORE_NAMES)[number];
@@ -48,14 +50,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const traceId = message.langfuse_trace_id;
   if (traceId) {
     const name = scoreName as ScoreName;
-    langfuse.score({
+    langfuse.score.create({
       traceId,
       ...(message.langfuse_generation_id ? { observationId: message.langfuse_generation_id } : {}),
       name,
       value: score,
       comment: score === 1 ? 'thumbs_up' : 'thumbs_down',
     });
-    await langfuse.flushAsync();
+    await langfuse.score.flush();
   }
 
   return NextResponse.json({ ok: true });
