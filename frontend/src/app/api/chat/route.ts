@@ -106,10 +106,12 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
       dataStream.writeMessageAnnotation({ conversationId: convId });
       dataStream.writeMessageAnnotation({ sources });
 
+      let firstTokenTime: Date | undefined;
       const result = streamText({
         model: albert(process.env.ALBERT_CHAT_MODEL!),
         system: systemPrompt,
         messages,
+        onChunk: () => { if (!firstTokenTime) firstTokenTime = new Date(); },
         onFinish: async ({ text, usage }) => {
           // Persist assistant message
           const { data: savedMsg } = await supabase.from('messages').insert({
@@ -127,6 +129,7 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
 
           generation.end({
             output: text,
+            completionStartTime: firstTokenTime,
             usage: { input: usage.promptTokens, output: usage.completionTokens },
           });
           trace.update({ output: text });
