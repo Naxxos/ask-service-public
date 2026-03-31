@@ -4,7 +4,7 @@ Assistant conversationnel sur les fiches [service-public.fr](https://www.service
 
 ![Ask Service Public](docs/screenshot.png)
 
-**Données source** : dataset [AgentPublic/service-public](https://huggingface.co/datasets/AgentPublic/service-public) (HuggingFace) — fiches pré-chunké et embeddées par le projet [Mediatech](https://github.com/etalab/mediatech).
+**Données source** : dataset [AgentPublic/service-public](https://huggingface.co/datasets/AgentPublic/service-public) (HuggingFace) — fiches pré-chunké et embeddées par le projet [Mediatech](https://huggingface.co/collections/AgentPublic/mediatech).
 
 ## Stack
 
