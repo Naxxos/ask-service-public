@@ -1,10 +1,10 @@
 # Ask Service Public
 
-Assistant conversationnel sur les fiches [service-public.fr](https://www.service-public.fr), alimenté par RAG. Les réponses sont ancrées dans les sources officielles avec citations inline.
+Assistant conversationnel sur les fiches [service-public.fr](https://www.service-public.fr), alimenté par RAG. Les réponses sont sourcées avec ces sources officielles et des citations dans le texte.
 
 ![Ask Service Public](docs/screenshot.png)
 
-**Données source** : dataset [AgentPublic/service-public](https://huggingface.co/datasets/AgentPublic/service-public) (HuggingFace) — fiches pré-découpées et pré-embeddées par le projet [Mediatech](https://github.com/etalab/mediatech) d'AgentsPublics.
+**Données source** : dataset [AgentPublic/service-public](https://huggingface.co/datasets/AgentPublic/service-public) (HuggingFace) — fiches pré-chunké et embeddées par le projet [Mediatech](https://github.com/etalab/mediatech).
 
 ## Stack
 
@@ -107,6 +107,4 @@ Question utilisateur
   → réponse avec citations [1][2] linkées aux sources
 ```
 
-## Contribuer
 
-Les issues et PRs sont les bienvenues. Voir `CLAUDE.md` pour les décisions d'architecture et les améliorations prioritaires.
