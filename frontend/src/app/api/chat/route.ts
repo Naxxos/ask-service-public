@@ -112,12 +112,17 @@ Informe l'utilisateur que tu ne disposes pas d'informations fiables pour répond
         messages,
         onFinish: async ({ text, usage }) => {
           // Persist assistant message
-          await supabase.from('messages').insert({
+          const { data: savedMsg } = await supabase.from('messages').insert({
             conversation_id: convId,
             role: 'assistant',
             content: text,
             sources: sources.length > 0 ? sources : null,
-          });
+            langfuse_trace_id: trace.id,
+          }).select('id').single();
+
+          if (savedMsg) {
+            dataStream.writeMessageAnnotation({ messageId: savedMsg.id });
+          }
 
           generation.end({
             output: text,

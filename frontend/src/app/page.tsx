@@ -46,6 +46,12 @@ function getConversationIdFromMessage(msg: Message): string | undefined {
   return match?.conversationId as string | undefined;
 }
 
+function getMessageIdFromMessage(msg: Message): string | undefined {
+  const annotations = msg.annotations as Record<string, unknown>[] | undefined;
+  const match = annotations?.find((a) => 'messageId' in a);
+  return match?.messageId as string | undefined;
+}
+
 export default function Home() {
   const router = useRouter();
   const posthog = usePostHog();
@@ -54,6 +60,7 @@ export default function Home() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, 1 | -1>>({});
 
   const { messages, input, handleInputChange, handleSubmit, isLoading, setMessages } = useChat({
     api: '/api/chat',
@@ -128,6 +135,15 @@ export default function Home() {
       newConversation();
     }
     loadConversations();
+  }
+
+  async function sendFeedback(dbMessageId: string, score: 1 | -1) {
+    setFeedbackMap((prev) => ({ ...prev, [dbMessageId]: score }));
+    await fetch(`/api/messages/${dbMessageId}/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ score }),
+    });
   }
 
   async function handleLogout() {
@@ -282,6 +298,7 @@ export default function Home() {
 
             {messages.map((msg) => {
               const msgSources = msg.role === 'assistant' ? getSourcesForMessage(msg) : [];
+              const dbMessageId = getMessageIdFromMessage(msg) ?? msg.id;
               return (
                 <div key={msg.id} style={{ marginBottom: 24 }}>
                   {msg.role === 'user' ? (
@@ -374,6 +391,29 @@ export default function Home() {
                           </div>
                         </details>
                       )}
+                      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                        {([1, -1] as const).map((score) => {
+                          const isSelected = feedbackMap[dbMessageId] === score;
+                          return (
+                            <button
+                              key={score}
+                              onClick={() => sendFeedback(dbMessageId, score)}
+                              title={score === 1 ? 'Bonne réponse' : 'Mauvaise réponse'}
+                              style={{
+                                background: isSelected ? (score === 1 ? '#d4edda' : '#f8d7da') : 'none',
+                                border: `1px solid ${isSelected ? (score === 1 ? '#28a745' : '#dc3545') : '#ddd'}`,
+                                borderRadius: 6,
+                                padding: '2px 8px',
+                                cursor: 'pointer',
+                                fontSize: 14,
+                                opacity: feedbackMap[dbMessageId] !== undefined && !isSelected ? 0.4 : 1,
+                              }}
+                            >
+                              {score === 1 ? '👍' : '👎'}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>
