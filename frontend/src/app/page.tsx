@@ -304,7 +304,7 @@ export default function Home() {
               <div style={{ textAlign: 'center', marginTop: 80 }}>
                 <p style={{ fontSize: 18, marginBottom: 8, color: '#999' }}>Posez votre question sur le service public</p>
                 <p style={{ fontSize: 14, color: '#bbb', marginBottom: 40 }}>Les réponses sont basées sur les fiches service-public.fr</p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, maxWidth: 600, margin: '0 auto' }}>
                   {[
                     'Comment obtenir une carte d\'identité ?',
                     'Quelles démarches pour créer une auto-entreprise ?',
@@ -318,15 +318,15 @@ export default function Home() {
                         inputRef.current?.focus();
                       }}
                       style={{
-                        padding: '10px 16px',
+                        padding: '12px 16px',
                         fontSize: 14,
                         border: '1px solid #cce0ff',
-                        borderRadius: 20,
+                        borderRadius: 12,
                         background: '#f5f8ff',
                         color: '#0063CB',
                         cursor: 'pointer',
-                        maxWidth: 280,
                         textAlign: 'left',
+                        lineHeight: 1.4,
                       }}
                     >
                       {question}
