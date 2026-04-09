@@ -63,7 +63,9 @@ export default function Home() {
   // feedbackMap key: `${messageId}:${scoreName}`
   const [feedbackMap, setFeedbackMap] = useState<Record<string, 1 | -1>>({});
 
-  const { messages, input, handleInputChange, handleSubmit, isLoading, setMessages } = useChat({
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const { messages, input, handleInputChange, handleSubmit, isLoading, setMessages, setInput } = useChat({
     api: '/api/chat',
     body: { conversationId: activeConversationId },
     onFinish: (message) => {
@@ -127,6 +129,7 @@ export default function Home() {
   function newConversation() {
     setActiveConversationId(null);
     setMessages([]);
+    setTimeout(() => inputRef.current?.focus(), 0);
   }
 
   async function deleteConversation(id: string, e: React.MouseEvent) {
@@ -292,9 +295,38 @@ export default function Home() {
         <div style={{ flex: 1, overflowY: 'auto', padding: '24px 20px' }}>
           <div style={{ maxWidth: 800, margin: '0 auto' }}>
             {messages.length === 0 && (
-              <div style={{ textAlign: 'center', marginTop: 80, color: '#999' }}>
-                <p style={{ fontSize: 18, marginBottom: 8 }}>Posez votre question sur le service public</p>
-                <p style={{ fontSize: 14 }}>Les réponses sont basées sur les fiches service-public.fr</p>
+              <div style={{ textAlign: 'center', marginTop: 80 }}>
+                <p style={{ fontSize: 18, marginBottom: 8, color: '#999' }}>Posez votre question sur le service public</p>
+                <p style={{ fontSize: 14, color: '#bbb', marginBottom: 40 }}>Les réponses sont basées sur les fiches service-public.fr</p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
+                  {[
+                    'Comment obtenir une carte d\'identité ?',
+                    'Quelles démarches pour créer une auto-entreprise ?',
+                    'Quels sont mes droits en cas de licenciement ?',
+                    'Comment contester une amende ?',
+                  ].map((question) => (
+                    <button
+                      key={question}
+                      onClick={() => {
+                        setInput(question);
+                        inputRef.current?.focus();
+                      }}
+                      style={{
+                        padding: '10px 16px',
+                        fontSize: 14,
+                        border: '1px solid #cce0ff',
+                        borderRadius: 20,
+                        background: '#f5f8ff',
+                        color: '#0063CB',
+                        cursor: 'pointer',
+                        maxWidth: 280,
+                        textAlign: 'left',
+                      }}
+                    >
+                      {question}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -460,6 +492,7 @@ export default function Home() {
             style={{ display: 'flex', gap: 8, maxWidth: 800, margin: '0 auto' }}
           >
             <input
+              ref={inputRef}
               value={input}
               onChange={handleInputChange}
               placeholder="Posez votre question..."
