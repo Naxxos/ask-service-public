@@ -35,6 +35,12 @@ function preprocessCitations(text: string, sources: Source[]): string {
   });
 }
 
+function getSourceBadgeStyle(similarity: number): React.CSSProperties {
+  if (similarity >= 0.85) return { color: '#1a7f37', background: '#d4f0dc', borderRadius: 4, padding: '1px 6px', fontSize: 12, fontWeight: 600 };
+  if (similarity >= 0.70) return { color: '#7d4e00', background: '#fff3cd', borderRadius: 4, padding: '1px 6px', fontSize: 12, fontWeight: 600 };
+  return { color: '#a8000b', background: '#f8d7da', borderRadius: 4, padding: '1px 6px', fontSize: 12, fontWeight: 600 };
+}
+
 function getSourcesForMessage(msg: Message): Source[] {
   const annotations = msg.annotations as Record<string, unknown>[] | undefined;
   return annotations?.flatMap((a) => (a.sources as Source[]) ?? []) ?? [];
@@ -390,7 +396,7 @@ export default function Home() {
                                   <strong>
                                     [{s.index}] {s.title ?? s.doc_id}
                                   </strong>
-                                  <span style={{ color: '#888', fontSize: 12 }}>
+                                  <span style={getSourceBadgeStyle(s.similarity)}>
                                     {(s.similarity * 100).toFixed(1)}%
                                   </span>
                                 </div>
